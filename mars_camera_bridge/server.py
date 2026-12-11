@@ -110,12 +110,21 @@ class TcpFrameServer:
         LOGGER.info("TCP image server stopped")
 
 
-def run_bridge(api, definitions, config) -> None:
+def run_bridge(
+    api,
+    definitions,
+    config,
+    stop_event: threading.Event | None = None,
+    parent_managed: bool = False,
+) -> None:
     from .camera import CameraWorker
     from .frame_store import FrameStore
     from .image_writer import ImageWriter
 
-    stop_event = threading.Event()
+    stop_event = stop_event or threading.Event()
+    if stop_event.is_set():
+        LOGGER.info("Bridge stop requested before camera startup")
+        return
     frame_store = FrameStore()
     writer = None
     server = None
@@ -152,6 +161,8 @@ def run_bridge(api, definitions, config) -> None:
             camera.start()
 
         LOGGER.info("Bridge is running. Press Ctrl+C to stop.")
+        if parent_managed:
+            print("BRIDGE_READY", flush=True)
         while not stop_event.wait(0.5):
             pass
     finally:

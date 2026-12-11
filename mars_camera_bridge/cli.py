@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 import sys
+import threading
 from dataclasses import replace
 from pathlib import Path
 
@@ -81,6 +82,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--image-format", choices=("png", "bmp", "jpg", "jpeg"), help="override image format")
     parser.add_argument("--log-file", type=Path, default=DEFAULT_LOG_FILE, help="log file")
     parser.add_argument("--log-level", choices=("DEBUG", "INFO", "WARNING", "ERROR"), default="INFO")
+    parser.add_argument(
+        "--parent-managed",
+        action="store_true",
+        help="accept STOP on stdin and exit when the parent application closes",
+    )
     return parser
 
 
@@ -188,6 +194,18 @@ def _hide_owned_console() -> bool:
     return False
 
 
+def _watch_parent_stdin(stop_event: threading.Event) -> None:
+    """Stop cleanly when Flutter requests shutdown or closes the pipe."""
+    try:
+        for line in sys.stdin:
+            if line.strip().upper() in {"STOP", "QUIT", "EXIT"}:
+                stop_event.set()
+                return
+    finally:
+        # EOF means the parent exited or closed its child-process pipe.
+        stop_event.set()
+
+
 def main() -> int:
     args = build_parser().parse_args()
     config = None
@@ -199,6 +217,19 @@ def main() -> int:
             logger.error("Bridge stopped: %s", exc)
             print(f"Bridge error: {exc}", file=sys.stderr)
             return 1
+
+    stop_event = threading.Event()
+    parent_stop_event = threading.Event()
+    if args.parent_managed:
+        def watch_parent() -> None:
+            _watch_parent_stdin(stop_event)
+            parent_stop_event.set()
+
+        threading.Thread(
+            target=watch_parent,
+            name="parent-process-watch",
+            daemon=True,
+        ).start()
 
     hide_console = config is not None and config.mode == "tcp"
     if hide_console:
@@ -251,7 +282,15 @@ def main() -> int:
             config.expected_frame_interval_ms, config.save_queue_size,
             config.save_worker_count,
         )
-        run_bridge(api, definitions, config)
+        run_bridge(
+            api,
+            definitions,
+            config,
+            stop_event=stop_event,
+            parent_managed=args.parent_managed,
+        )
+        if parent_stop_event.is_set():
+            logger.info("Bridge stop requested by Flutter parent")
         return 0
     except KeyboardInterrupt:
         logger.info("Bridge stopped by user")
