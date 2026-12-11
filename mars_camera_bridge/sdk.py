@@ -2,6 +2,7 @@ import importlib
 import logging
 import os
 import sys
+import ctypes
 from pathlib import Path
 from typing import Any
 
@@ -19,19 +20,41 @@ def load_sdk() -> tuple[Any, Any, Any]:
     if not dll_path.is_file():
         raise BridgeError(f"64-bit SDK DLL not found: {dll_path}")
 
+    # Keep the SDK runtime searchable for MVSDKmd.dll's own dependencies too.
+    # PyInstaller's bundled IMVApi.py refers to the DLL using a relative path;
+    # that relative path can fail on a copied installation on another PC.
     dll_directory = os.add_dll_directory(str(RUNTIME_DIR))
+    old_path = os.environ.get("PATH", "")
+    os.environ["PATH"] = f"{RUNTIME_DIR}{os.pathsep}{old_path}"
     old_cwd = os.getcwd()
     sys.path.insert(0, str(SDK_DIR))
+    original_windll = ctypes.WinDLL
+
+    def load_vendor_dll(name, *args, **kwargs):
+        try:
+            is_mvsdk = Path(os.fsdecode(name)).name.lower() == "mvsdkmd.dll"
+        except (TypeError, ValueError):
+            is_mvsdk = False
+        if is_mvsdk:
+            name = str(dll_path)
+        return original_windll(name, *args, **kwargs)
+
     try:
-        # The vendor sample loads MVSDKmd.dll using a relative path.
+        # Resolve the vendor's relative WinDLL call to the packaged absolute DLL.
+        ctypes.WinDLL = load_vendor_dll
         os.chdir(SDK_DIR)
         api = importlib.import_module("IMVApi")
         definitions = importlib.import_module("IMVDefines")
     except Exception as exc:
         dll_directory.close()
-        raise BridgeError(f"Could not load the iCentral IMV SDK: {exc}") from exc
+        raise BridgeError(
+            f"Could not load iCentral SDK DLL {dll_path}: {exc}. "
+            "The DLL exists in the package, but Windows may be missing one of its dependencies."
+        ) from exc
     finally:
+        ctypes.WinDLL = original_windll
         os.chdir(old_cwd)
+        os.environ["PATH"] = old_path
     LOGGER.info("Loaded IMV SDK from %s", SDK_DIR)
     return api, definitions, dll_directory
 
