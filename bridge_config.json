@@ -1,0 +1,26 @@
+{
+  // Select the operation: "save" writes files, "tcp" streams to Flutter, "both" does both.
+  "mode": "save",
+
+  // Use "all" to open every detected camera, or list zero-based indexes such as [0, 1].
+  "camera_indices": "all",
+
+  // TCP listener address. Use 127.0.0.1 when Flutter runs on this same PC.
+  "host": "127.0.0.1",
+  // TCP port used by the Flutter client.
+  "port": 8765,
+
+  // Output folder for save/both modes; relative paths use this config file's folder.
+  "save_directory": "captures",
+  // Saved image format for save/both modes: png, bmp, jpg, or jpeg.
+  "image_format": "png",
+  // JPEG quality from 1 (smaller files) to 100 (higher quality).
+  "jpeg_quality": 95,
+  // Number of frames that can wait in memory while the save workers write.
+  "save_queue_size": 64,
+  // Parallel image writers; PNG compression can use multiple CPU cores.
+  "save_worker_count": 4,
+
+  // Expected PLC trigger interval in milliseconds; this is for monitoring only.
+  "expected_frame_interval_ms": 20
+}
